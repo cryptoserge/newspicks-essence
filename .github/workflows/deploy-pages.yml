@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -30,7 +31,24 @@ jobs:
           cp .nojekyll _site/
           cp -R assets _site/
       - uses: actions/upload-pages-artifact@v4
+        id: upload
         with:
           path: _site
+      - name: Wait for Pages artifact registration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+        run: |
+          : "${ARTIFACT_ID:?Pages artifact upload did not return an ID}"
+          for attempt in {1..12}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+              --jq '.artifacts[] | select(.expired == false) | .id' | grep -Fxq "$ARTIFACT_ID"; then
+              exit 0
+            fi
+            echo "Waiting for Pages artifact $ARTIFACT_ID ($attempt/12)"
+            if [ "$attempt" -lt 12 ]; then sleep 5; fi
+          done
+          echo "::error::Pages artifact $ARTIFACT_ID did not appear in the workflow's artifact list"
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
